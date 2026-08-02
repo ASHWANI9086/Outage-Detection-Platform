@@ -256,27 +256,31 @@ def get_stats() -> dict:
 def get_topology() -> dict:
     """Return the grid topology with GPS coordinates for the map."""
     if not grid_graph:
-        return {"poles": [], "dts": []}
+        return {"poles": [], "transformers": []}
         
     poles_list = []
     for p_id, data in grid_graph.poles.items():
-        if "lat" in data and "lng" in data:
+        lat = data.get("lat")
+        lon = data.get("lon") or data.get("lng")
+        if lat is not None and lon is not None:
             poles_list.append({
                 "id": p_id,
                 "dt_id": data.get("dt_id"),
                 "parent": data.get("parent_pole_id"),
-                "lat": float(data["lat"]),
-                "lng": float(data["lng"])
+                "lat": float(lat),
+                "lng": float(lon)
             })
             
     dts_list = []
     for d_id, data in grid_graph.dts.items():
-        if "lat" in data and "lng" in data:
+        lat = data.get("lat")
+        lon = data.get("lon") or data.get("lng")
+        if lat is not None and lon is not None:
             dts_list.append({
                 "id": d_id,
                 "feeder_id": data.get("feeder_id"),
-                "lat": float(data["lat"]),
-                "lng": float(data["lng"])
+                "lat": float(lat),
+                "lng": float(lon)
             })
             
     return {"poles": poles_list, "transformers": dts_list}

@@ -38,7 +38,8 @@ def seed_database():
     with open('data/transformers.csv', 'r') as f:
         reader = csv.DictReader(f)
         for row in reader:
-            dts.append((row['dt_id'], row['feeder_id'], float(row['lat']), float(row['lng'])))
+            lon = row.get('lon') or row.get('lng')
+            dts.append((row['dt_id'], row['feeder_id'], float(row['lat']), float(lon)))
     
     execute_batch(cur, """
         INSERT INTO distribution_transformers (dt_id, feeder_id, lat, lng)
@@ -52,7 +53,8 @@ def seed_database():
         reader = csv.DictReader(f)
         for row in reader:
             parent = row['parent_pole_id'] if row['parent_pole_id'] else None
-            poles.append((row['pole_id'], row['dt_id'], parent, float(row['lat']), float(row['lng'])))
+            lon = row.get('lon') or row.get('lng')
+            poles.append((row['pole_id'], row['dt_id'], parent, float(row['lat']), float(lon)))
             # Assume every pole has a device for seeding (simulator skips 9%)
             devices.append((f"DEV-{row['pole_id']}", row['pole_id'], f"MAC-{row['pole_id']}"))
 
