@@ -79,7 +79,7 @@ processor = TelemetryProcessor(
     store=telemetry_store,
     bus=event_bus,
 )
-incident_manager = IncidentManager(settling_window_seconds=30.0)
+incident_manager = IncidentManager(settling_window_seconds=5.0)
 ticket_manager = TicketManager()
 
 # --- Domain state ---
@@ -97,7 +97,7 @@ PROCESS_INTERVAL_SECONDS = 2
 
 def run_localization(payload: dict) -> None:
     """
-    Callback invoked by EventBus on every device state change.
+    Callback invoked by EventBus on every device state change or periodic loop.
 
     Scans the full device state table to classify live/dark poles,
     filters noise (dead sensors with live children), and creates or
@@ -142,13 +142,14 @@ def run_localization(payload: dict) -> None:
 
 async def telemetry_processor_loop() -> None:
     """
-    Async background task that periodically drains the ingest buffer
-    and runs the Tier 2 batch processor.
+    Async background task that periodically drains the ingest buffer,
+    runs Tier 2 batch processing, updates localization, and syncs tickets.
     """
     while True:
         await asyncio.sleep(PROCESS_INTERVAL_SECONDS)
         try:
             processor.process_batch()
+            run_localization({})
         except Exception:
             logger.exception("Batch processor error — will retry next cycle")
 
