@@ -1,0 +1,75 @@
+version: "3.8"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: propel-db
+    environment:
+      POSTGRES_USER: propel
+      POSTGRES_PASSWORD: propelpassword
+      POSTGRES_DB: propel_grid
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U propel -d propel_grid"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: propel-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  db-seeder:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: propel-seeder
+    command: python seed_db.py
+    environment:
+      DATABASE_URL: postgresql://propel:propelpassword@db:5432/propel_grid
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: propel-backend
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://propel:propelpassword@db:5432/propel_grid
+      REDIS_URL: redis://redis:6379/0
+      # OPENAI_API_KEY: "sk-..." # Pass via .env file or host environment
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: propel-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
