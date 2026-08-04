@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -5,16 +6,67 @@
 @layer base {
   body {
     @apply bg-background text-slate-200 antialiased;
+    font-family: 'Inter', system-ui, sans-serif;
   }
 }
 
-/* Leaflet specific dark mode overrides if needed */
+/* ── Leaflet dark mode ──────────────────────────────────────── */
+
+/* Prevent double-inversion on dark tile layers */
 .leaflet-container {
-  background: #0f172a !important;
+  background: #0a0f1e !important;
+  font-family: 'Inter', system-ui, sans-serif !important;
 }
-.leaflet-layer,
+
+/* Only invert UI controls (zoom buttons, attribution), NOT the tiles */
 .leaflet-control-zoom-in,
-.leaflet-control-zoom-out,
+.leaflet-control-zoom-out {
+  background: rgba(10,15,30,0.9) !important;
+  color: #94a3b8 !important;
+  border-color: rgba(255,255,255,0.1) !important;
+}
+
+.leaflet-control-zoom-in:hover,
+.leaflet-control-zoom-out:hover {
+  background: rgba(59,130,246,0.2) !important;
+  color: #3b82f6 !important;
+}
+
 .leaflet-control-attribution {
-  filter: invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%);
+  background: rgba(10,15,30,0.85) !important;
+  color: #334155 !important;
+  font-size: 9px !important;
+}
+
+.leaflet-control-attribution a {
+  color: #475569 !important;
+}
+
+/* ── Leaflet Popup styling ────────────────────────────────────── */
+.leaflet-popup-content-wrapper {
+  background: rgba(10,15,30,0.97) !important;
+  border: 1px solid rgba(255,255,255,0.1) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 16px 40px rgba(0,0,0,0.7) !important;
+  color: #e2e8f0 !important;
+}
+
+.leaflet-popup-tip {
+  background: rgba(10,15,30,0.97) !important;
+}
+
+.leaflet-popup-close-button {
+  color: #64748b !important;
+  font-size: 16px !important;
+  padding: 6px 8px !important;
+}
+
+.leaflet-popup-close-button:hover {
+  color: #e2e8f0 !important;
+}
+
+/* Remove default div icon backgrounds */
+.leaflet-div-icon {
+  background: transparent !important;
+  border: none !important;
 }

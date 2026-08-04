@@ -64,9 +64,16 @@ class IncidentManager:
                 tracked = self._tracked[inc.incident_key]
                 tracked.incident = inc # Update with latest affected counts/confidence
                 tracked.last_seen = current_time
+
+                # If this incident was previously resolved/dropped but fault reappeared,
+                # reset it to PENDING so it can re-open after the settling window
+                if tracked.status in ("RESOLVED", "DROPPED"):
+                    tracked.status = "PENDING"
+                    tracked.first_seen = current_time
+                    logger.info("Incident %s re-appeared after resolution — resetting to PENDING.", inc.incident_key)
                 
                 # Check for maturity (PENDING -> OPEN)
-                if tracked.status == "PENDING" and (current_time - tracked.first_seen) >= self.settling_window:
+                elif tracked.status == "PENDING" and (current_time - tracked.first_seen) >= self.settling_window:
                     tracked.status = "OPEN"
                     logger.info(
                         "Incident %s opened after %ds settling window.", 

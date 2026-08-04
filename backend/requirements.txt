@@ -1,10 +1,10 @@
 fastapi
 uvicorn
-sqlalchemy
 pydantic
-redis
 python-multipart
 websockets
 networkx
 pytest
 openai
+psycopg2-binary
+requests

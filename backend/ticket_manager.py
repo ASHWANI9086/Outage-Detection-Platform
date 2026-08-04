@@ -48,8 +48,10 @@ class Ticket:
     crew_id: Optional[str] = None
     history: List[TicketHistoryEntry] = field(default_factory=list)
 
-    def add_history(self, state: str, actor: str, message: str, ts: float = None):
-        self.state = state
+    def add_history(self, state: str, actor: str, message: str, ts: float = None, update_state: bool = True):
+        """Append a history entry. Only updates self.state if update_state=True."""
+        if update_state:
+            self.state = state
         self.history.append(TicketHistoryEntry(
             state=state,
             timestamp=ts or time.time(),
@@ -84,6 +86,16 @@ class TicketManager:
         # 1. Create or update tickets from active incidents
         for inc in active_incidents:
             t_id = inc["incident_id"]
+
+            # If the same incident key reappears but its ticket was already CLOSED/VERIFIED,
+            # retire the old ticket and create a fresh one (re-simulation / recurrence)
+            if t_id in self._tickets and self._tickets[t_id].state in ("VERIFIED", "CLOSED"):
+                old = self._tickets.pop(t_id)
+                # Give it a unique archived key so history is preserved
+                archived_key = f"{t_id}__archived_{int(old.created_at)}"
+                self._tickets[archived_key] = old
+                logger.info("Incident %s re-opened after close — archiving old ticket as %s", t_id, archived_key)
+
             if t_id not in self._tickets:
                 ticket = Ticket(
                     id=t_id,
@@ -100,9 +112,15 @@ class TicketManager:
                 ticket.add_history("DETECTED", "System", "Incident detected by telemetry.", current_time)
                 self._tickets[t_id] = ticket
                 
-                # Fire off async AI summarizer task
-                # We do this safely by passing a copy of the raw incident dict
-                asyncio.create_task(self._fetch_ai_summary(t_id, inc))
+                # Fire off async AI summarizer task (safe from sync context)
+                try:
+                    loop = asyncio.get_event_loop()
+                    if loop.is_running():
+                        loop.create_task(self._fetch_ai_summary(t_id, inc))
+                    else:
+                        logger.debug("No running event loop — skipping async AI summary for %s", t_id)
+                except RuntimeError:
+                    logger.debug("Could not schedule AI summary for %s — no event loop", t_id)
             else:
                 # Update dynamic fields (affected poles might change as outage grows)
                 ticket = self._tickets[t_id]
@@ -127,7 +145,8 @@ class TicketManager:
             if ticket_id in self._tickets:
                 ticket = self._tickets[ticket_id]
                 ticket.summary = summary
-                ticket.add_history("AI_ENRICHED", "System", "AI Dispatch Summary generated.")
+                # update_state=False: do NOT overwrite the workflow state (DETECTED/ACKNOWLEDGED/etc.)
+                ticket.add_history("AI_ENRICHED", "System", "AI Dispatch Summary generated.", update_state=False)
                 logger.info("AI Summary generated for %s", ticket_id)
         except Exception as e:
             logger.error("Failed to fetch AI summary for %s: %s", ticket_id, e)
@@ -145,27 +164,41 @@ class TicketManager:
         ticket.add_history("CREW_ASSIGNED", operator_id, f"Dispatched {crew_id}.")
         return ticket
 
-    def resolve(self, ticket_id: str, is_active_in_telemetry: bool, crew_id: str = "Crew"):
+    def resolve(self, ticket_id: str, is_active_in_telemetry: bool, crew_id: str = "Crew", force: bool = False):
         """
         Crew marks the repair as complete.
-        RULE: If telemetry still shows poles are dark, reject the request.
+        RULE: If telemetry still shows poles are dark, reject the request unless
+              `force=True` is passed (crew override — sensors may lag behind).
         """
         ticket = self._get_ticket_for_action(ticket_id, "resolve")
         
-        if is_active_in_telemetry:
+        if is_active_in_telemetry and not force:
             # The physical grid is still dark. Prevent resolution!
             raise ValueError("Cannot resolve: Telemetry indicates poles are still dark.")
             
         ticket.add_history("RESOLVED", crew_id, "Crew marked repair complete.")
         
-        # Since telemetry is already clear, we can immediately verify and close
-        ticket.add_history("VERIFIED", "System", "Telemetry confirms power restored.")
+        if is_active_in_telemetry and force:
+            # Crew override: sensors still dark but crew confirmed physical repair
+            ticket.add_history(
+                "VERIFIED", "System",
+                "⚠️ Force-resolved by crew override. Telemetry sensors may still be reporting dark — monitor for auto-clearance.",
+                update_state=False
+            )
+        else:
+            # Telemetry already clear — normal path
+            ticket.add_history("VERIFIED", "System", "Telemetry confirms power restored.")
+        
         ticket.add_history("CLOSED", "System", "Ticket closed.")
         return ticket
 
     def get_all_tickets(self) -> List[dict]:
-        """Returns all tickets for the API."""
-        return [self._ticket_to_dict(t) for t in self._tickets.values()]
+        """Returns all tickets for the API. Excludes archived (retired) tickets."""
+        return [
+            self._ticket_to_dict(t)
+            for key, t in self._tickets.items()
+            if "__archived_" not in key
+        ]
 
     def _get_ticket_for_action(self, ticket_id: str, action: str) -> Ticket:
         if ticket_id not in self._tickets:

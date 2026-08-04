@@ -1,7 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-    reactStrictMode: true,
-    output: 'standalone',
+    reactStrictMode: false,  // Disable strict mode to prevent double-render effects in dev
 }
 
 module.exports = nextConfig

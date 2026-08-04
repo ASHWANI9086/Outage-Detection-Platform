@@ -1,13 +1,25 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import dynamic from 'next/dynamic';
-import { Users, Wrench, ShieldCheck, Activity, X, Zap } from 'lucide-react';
+import {
+  Users, Wrench, ShieldCheck, Activity, X, Zap,
+  AlertTriangle, CheckCircle, Clock, Wifi, WifiOff,
+  BarChart3, RefreshCw, ChevronRight, MapPin
+} from 'lucide-react';
 
-// Dynamic import for Map to avoid SSR leaflet issues
 const MapComponent = dynamic(() => import('./MapComponent'), { ssr: false });
 
 const API_BASE = 'http://localhost:8000/api';
+
+const STATE_CONFIG: Record<string, { label: string; color: string; bg: string; border: string; icon: any }> = {
+  DETECTED:     { label: 'Detected',     color: '#dc2626', bg: '#fef2f2',   border: '#fecaca',   icon: AlertTriangle },
+  ACKNOWLEDGED: { label: 'Acknowledged', color: '#2563eb', bg: '#eff6ff',   border: '#bfdbfe',   icon: Clock },
+  CREW_ASSIGNED:{ label: 'Crew Assigned',color: '#7c3aed', bg: '#f5f3ff',   border: '#ddd6fe',   icon: Wrench },
+  RESOLVED:     { label: 'Resolved',     color: '#059669', bg: '#f0fdf4',   border: '#bbf7d0',   icon: CheckCircle },
+  VERIFIED:     { label: 'Verified',     color: '#475569', bg: '#f8fafc',   border: '#e2e8f0',   icon: CheckCircle },
+  CLOSED:       { label: 'Closed',       color: '#94a3b8', bg: '#f8fafc',   border: '#e2e8f0',   icon: CheckCircle },
+};
 
 export default function Dashboard() {
   const [tickets, setTickets] = useState<any[]>([]);
@@ -15,36 +27,43 @@ export default function Dashboard() {
   const [stats, setStats] = useState<any>(null);
   const [selectedTicket, setSelectedTicket] = useState<any>(null);
   const [simRunning, setSimRunning] = useState(false);
+  const [connectionOk, setConnectionOk] = useState(true);
+  const [showClosed, setShowClosed] = useState(false);
+  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
+  const selectedTicketRef = useRef<any>(null);
 
-  // Poll data every 2s
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [tRes, sRes] = await Promise.all([
-          fetch(`${API_BASE}/tickets`),
-          fetch(`${API_BASE}/stats`)
-        ]);
-        const tData = await tRes.json();
-        const sData = await sRes.json();
-        setTickets(tData);
-        setStats(sData);
+  selectedTicketRef.current = selectedTicket;
 
-        // Update selected ticket if it changed
-        if (selectedTicket) {
-          const updated = tData.find((t: any) => t.id === selectedTicket.id);
-          if (updated) setSelectedTicket(updated);
-        }
-      } catch (err) {
-        console.error("Polling error", err);
+  const fetchData = useCallback(async () => {
+    try {
+      const [tRes, sRes] = await Promise.all([
+        fetch(`${API_BASE}/tickets`),
+        fetch(`${API_BASE}/stats`)
+      ]);
+      if (!tRes.ok || !sRes.ok) throw new Error('API error');
+      const tData = await tRes.json();
+      const sData = await sRes.json();
+      setTickets(tData);
+      setStats(sData);
+      setConnectionOk(true);
+      setLastUpdate(new Date());
+
+      const current = selectedTicketRef.current;
+      if (current) {
+        const updated = tData.find((t: any) => t.id === current.id);
+        if (updated) setSelectedTicket(updated);
       }
-    };
+    } catch (err) {
+      setConnectionOk(false);
+    }
+  }, []);
 
+  useEffect(() => {
     fetchData();
     const interval = setInterval(fetchData, 2000);
     return () => clearInterval(interval);
-  }, [selectedTicket]);
+  }, [fetchData]);
 
-  // Fetch topology once
   useEffect(() => {
     fetch(`${API_BASE}/topology`)
       .then(res => res.json())
@@ -52,19 +71,33 @@ export default function Dashboard() {
       .catch(console.error);
   }, []);
 
-  const handleAction = async (id: string, action: string) => {
+  const handleAction = async (id: string, action: string, forceResolve = false) => {
     try {
-      const opts: any = { method: 'POST' };
+      const opts: RequestInit = { method: 'POST' };
       if (action === 'assign') {
         opts.headers = { 'Content-Type': 'application/json' };
-        opts.body = JSON.stringify({ crew_id: "Crew-Alpha" });
+        opts.body = JSON.stringify({ crew_id: 'Crew-Alpha' });
       }
-
+      if (action === 'resolve') {
+        opts.headers = { 'Content-Type': 'application/json' };
+        opts.body = JSON.stringify({ force: forceResolve });
+      }
       const res = await fetch(`${API_BASE}/tickets/${id}/${action}`, opts);
       if (!res.ok) {
         const err = await res.json();
+        if (action === 'resolve' && !forceResolve && err.detail?.includes('poles are still dark')) {
+          const confirmed = window.confirm(
+            '⚠️ Telemetry sensors still show poles as dark.\n\n' +
+            'If your crew has physically confirmed the repair, click OK to force-close this ticket.\n\n' +
+            'The system will continue monitoring for sensor clearance.'
+          );
+          if (confirmed) await handleAction(id, 'resolve', true);
+          return;
+        }
         alert(`Error: ${err.detail}`);
+        return;
       }
+      await fetchData();
     } catch (err) {
       alert(`Action failed: ${err}`);
     }
@@ -78,154 +111,329 @@ export default function Dashboard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'start' })
       });
-      setTimeout(() => setSimRunning(false), 3000); // Visual feedback
+      setTimeout(() => setSimRunning(false), 5000);
     } catch (err) {
-      console.error(err);
       setSimRunning(false);
     }
   };
 
-  const getStatusColor = (state: string) => {
-    switch (state) {
-      case 'DETECTED': return 'text-red-500 border-red-500/30 bg-red-500/10';
-      case 'ACKNOWLEDGED': return 'text-blue-500 border-blue-500/30 bg-blue-500/10';
-      case 'CREW_ASSIGNED': return 'text-purple-500 border-purple-500/30 bg-purple-500/10';
-      case 'RESOLVED': return 'text-green-500 border-green-500/30 bg-green-500/10';
-      case 'VERIFIED':
-      case 'CLOSED': return 'text-slate-400 border-slate-700 bg-slate-800';
-      default: return 'text-slate-200';
-    }
-  };
+  const displayTickets = showClosed
+    ? tickets
+    : tickets.filter(t => !['VERIFIED', 'CLOSED'].includes(t.state));
 
-  const activeTickets = tickets.filter(t => !['VERIFIED', 'CLOSED'].includes(t.state));
+  const activeCount = tickets.filter(t => !['VERIFIED', 'CLOSED'].includes(t.state)).length;
 
   return (
-    <div className="flex h-screen bg-background text-slate-200 font-sans overflow-hidden">
+    <div style={{ display: 'flex', height: '100vh', background: '#f1f5f9', color: '#0f172a', fontFamily: "'Inter', system-ui, sans-serif", overflow: 'hidden' }}>
 
-      {/* Sidebar - Incident List */}
-      <div className="w-[400px] flex flex-col border-r border-slate-700 bg-surface/50">
-        <div className="p-4 border-b border-slate-700 bg-surface flex justify-between items-center">
-          <div>
-            <h1 className="text-xl font-bold flex items-center gap-2">
-              <Zap className="text-primary w-5 h-5" /> Propel Grid
-            </h1>
-            <p className="text-xs text-slate-400 mt-1">Live Operator Console</p>
+      {/* ═══════════════════════ SIDEBAR ═══════════════════════ */}
+      <div style={{ width: 380, display: 'flex', flexDirection: 'column', background: '#ffffff', borderRight: '1px solid #e2e8f0', boxShadow: '2px 0 12px rgba(0,0,0,0.06)' }}>
+
+        {/* Header */}
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid #e2e8f0', background: '#ffffff' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <div style={{ width: 38, height: 38, borderRadius: 10, background: 'linear-gradient(135deg, #1d4ed8, #4f46e5)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 2px 8px rgba(29,78,216,0.3)' }}>
+                <Zap size={18} color="white" />
+              </div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700, letterSpacing: -0.3, color: '#0f172a', lineHeight: 1.2 }}>Propel Grid</div>
+                <div style={{ fontSize: 11, color: '#94a3b8', lineHeight: 1 }}>Live Operator Console</div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {/* Connection pill */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 20, background: connectionOk ? '#f0fdf4' : '#fef2f2', border: `1px solid ${connectionOk ? '#bbf7d0' : '#fecaca'}` }}>
+                {connectionOk ? <Wifi size={11} color="#059669" /> : <WifiOff size={11} color="#dc2626" />}
+                <span style={{ fontSize: 10, color: connectionOk ? '#059669' : '#dc2626', fontWeight: 700 }}>
+                  {connectionOk ? 'LIVE' : 'OFFLINE'}
+                </span>
+              </div>
+              {/* Simulate button */}
+              <button
+                onClick={triggerSimulator}
+                disabled={simRunning}
+                style={{ padding: '6px 12px', borderRadius: 8, border: '1px solid #e2e8f0', background: simRunning ? '#f0fdf4' : '#f8fafc', color: simRunning ? '#059669' : '#475569', cursor: simRunning ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 600, transition: 'all 0.2s', boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}
+              >
+                <Activity size={12} style={{ animation: simRunning ? 'pulse 1s ease-in-out infinite' : 'none' }} />
+                {simRunning ? 'Simulating…' : 'Simulate'}
+              </button>
+            </div>
           </div>
-          <button
-            onClick={triggerSimulator}
-            disabled={simRunning}
-            className={`p-2 rounded-md transition-colors ${simRunning ? 'bg-accent/20 text-accent' : 'bg-slate-700 hover:bg-slate-600 text-slate-200'}`}
-            title="Start Synthetic Storm"
-          >
-            <Activity className="w-4 h-4" />
-          </button>
+          {lastUpdate && (
+            <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 4, fontSize: 10, color: '#94a3b8' }}>
+              <RefreshCw size={9} />
+              Last updated {lastUpdate.toLocaleTimeString()}
+            </div>
+          )}
         </div>
 
         {/* Stats Row */}
-        <div className="flex px-4 py-3 bg-slate-800/50 text-xs text-slate-400 justify-between border-b border-slate-700">
-          <span>Active: <strong className="text-white">{stats?.active_tickets || 0}</strong></span>
-          <span>Devices: <strong className="text-white">{stats?.devices_tracked || 0}</strong></span>
-          <span>Buffer: <strong className="text-white">{stats?.buffer_pending || 0}</strong></span>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', borderBottom: '1px solid #e2e8f0' }}>
+          {[
+            { label: 'Active', value: stats?.active_tickets ?? '—', color: activeCount > 0 ? '#dc2626' : '#059669' },
+            { label: 'Devices', value: stats?.devices_tracked ?? '—', color: '#2563eb' },
+            { label: 'Records', value: stats?.telemetry_records ?? '—', color: '#7c3aed' },
+          ].map((s, i) => (
+            <div key={s.label} style={{ padding: '12px 0', textAlign: 'center', borderRight: i < 2 ? '1px solid #e2e8f0' : 'none' }}>
+              <div style={{ fontSize: 20, fontWeight: 700, color: s.color, lineHeight: 1 }}>{s.value}</div>
+              <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 3, fontWeight: 500 }}>{s.label}</div>
+            </div>
+          ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {activeTickets.length === 0 ? (
-            <div className="text-center py-10 text-slate-500 text-sm">Grid operates normally. No active outages.</div>
+        {/* Tabs */}
+        <div style={{ display: 'flex', borderBottom: '1px solid #e2e8f0' }}>
+          {[
+            { key: false, label: `Active (${activeCount})` },
+            { key: true, label: `All (${tickets.length})` },
+          ].map(tab => (
+            <button
+              key={String(tab.key)}
+              onClick={() => setShowClosed(tab.key)}
+              style={{ flex: 1, padding: '10px 12px', border: 'none', background: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 600, color: showClosed === tab.key ? '#1d4ed8' : '#94a3b8', borderBottom: showClosed === tab.key ? '2px solid #1d4ed8' : '2px solid transparent', transition: 'all 0.15s' }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Ticket list */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: '12px', display: 'flex', flexDirection: 'column', gap: 8, background: '#f8fafc' }}>
+          {displayTickets.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '48px 20px', color: '#cbd5e1' }}>
+              <Zap size={36} style={{ margin: '0 auto 12px', display: 'block', opacity: 0.3 }} />
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#94a3b8' }}>Grid operating normally</div>
+              <div style={{ fontSize: 11, marginTop: 4, color: '#cbd5e1' }}>No active incidents detected</div>
+            </div>
           ) : (
-            activeTickets.map(t => (
-              <div
-                key={t.id}
-                onClick={() => setSelectedTicket(t)}
-                className={`p-3 rounded-lg border cursor-pointer transition-colors ${selectedTicket?.id === t.id ? 'border-primary bg-primary/10' : 'border-slate-700 bg-surface hover:border-slate-500'}`}
-              >
-                <div className="flex justify-between items-start mb-2">
-                  <h3 className="font-semibold text-sm truncate pr-2">{t.type} Fault: {t.target}</h3>
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full border ${getStatusColor(t.state)}`}>
-                    {t.state}
-                  </span>
+            displayTickets.map(t => {
+              const cfg = STATE_CONFIG[t.state] || STATE_CONFIG.DETECTED;
+              const isSelected = selectedTicket?.id === t.id;
+              return (
+                <div
+                  key={t.id}
+                  onClick={() => setSelectedTicket(isSelected ? null : t)}
+                  style={{
+                    padding: '13px 14px',
+                    borderRadius: 10,
+                    border: `1.5px solid ${isSelected ? cfg.color : '#e2e8f0'}`,
+                    background: isSelected ? cfg.bg : '#ffffff',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                    boxShadow: isSelected ? `0 0 0 3px ${cfg.border}` : '0 1px 3px rgba(0,0,0,0.05)',
+                    opacity: ['VERIFIED', 'CLOSED'].includes(t.state) ? 0.6 : 1,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, flex: 1, paddingRight: 8, color: '#0f172a', lineHeight: 1.3 }}>
+                      {t.type} Fault: {t.target}
+                    </span>
+                    <span style={{
+                      fontSize: 9, padding: '2px 8px', borderRadius: 20, whiteSpace: 'nowrap',
+                      background: cfg.bg, color: cfg.color, border: `1px solid ${cfg.border}`,
+                      fontWeight: 700, letterSpacing: 0.5,
+                    }}>
+                      {cfg.label.toUpperCase()}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#64748b', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', lineHeight: 1.5, marginBottom: 8 }}>
+                    {t.summary}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 10, color: '#94a3b8' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                      <Users size={9} />{(t.affected_poles * 4).toLocaleString()} HHs
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+                      <BarChart3 size={9} />{(t.confidence * 100).toFixed(0)}% conf.
+                    </span>
+                    {t.crew_id && (
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 3, color: '#7c3aed' }}>
+                        <Wrench size={9} />{t.crew_id}
+                      </span>
+                    )}
+                    <ChevronRight size={10} style={{ marginLeft: 'auto', opacity: 0.3 }} />
+                  </div>
                 </div>
-                <p className="text-xs text-slate-400 line-clamp-2">{t.summary}</p>
-                <div className="mt-3 flex items-center gap-4 text-[11px] text-slate-500">
-                  <span className="flex items-center gap-1"><Users className="w-3 h-3" /> {(t.affected_poles * 4).toLocaleString()} HHs</span>
-                  {t.crew_id && <span className="flex items-center gap-1 text-purple-400"><Wrench className="w-3 h-3" /> {t.crew_id}</span>}
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
 
-      {/* Main Map Area */}
-      <div className="flex-1 relative">
-        <MapComponent tickets={tickets} topology={topology} onSelectTicket={setSelectedTicket} />
+      {/* ═══════════════════════ MAP + DETAIL ═══════════════════════ */}
+      <div style={{ flex: 1, position: 'relative' }}>
+        <MapComponent tickets={tickets} topology={topology} onSelectTicket={setSelectedTicket} selectedTicket={selectedTicket} />
 
-        {/* Slide-over Detail Panel */}
-        {selectedTicket && (
-          <div className="absolute top-4 right-4 bottom-4 w-96 bg-surface border border-slate-700 rounded-xl shadow-2xl flex flex-col overflow-hidden z-[1000] animate-in slide-in-from-right-8 duration-200">
-            <div className="p-4 border-b border-slate-700 flex justify-between items-start bg-slate-800">
-              <div>
-                <span className={`text-[10px] px-2 py-0.5 rounded-full border mb-2 inline-block ${getStatusColor(selectedTicket.state)}`}>
-                  {selectedTicket.state}
-                </span>
-                <h2 className="font-bold text-lg">{selectedTicket.type} Fault: {selectedTicket.target}</h2>
-                <div className="flex gap-2 mt-1">
-                  <span className={`text-xs flex items-center gap-1 ${selectedTicket.confidence === 1 ? 'text-green-400' : 'text-yellow-400'}`}>
-                    <ShieldCheck className="w-3 h-3" />
-                    {selectedTicket.confidence === 1 ? 'High Confidence' : 'Medium (Inferred)'}
-                  </span>
-                </div>
-              </div>
-              <button onClick={() => setSelectedTicket(null)} className="p-1 hover:bg-slate-700 rounded text-slate-400">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4">
-              <div className="bg-slate-800/50 p-3 rounded-lg border border-slate-700 text-sm mb-6 text-slate-300">
-                {selectedTicket.summary}
-              </div>
-
-              <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-4">Ticket Timeline</h3>
-              <div className="relative border-l border-slate-700 ml-3 space-y-6">
-                {selectedTicket.history?.map((h: any, i: number) => (
-                  <div key={i} className="pl-6 relative">
-                    <div className="absolute w-3 h-3 rounded-full bg-slate-600 border-2 border-surface -left-[6.5px] top-1"></div>
-                    <div className="text-[10px] text-slate-500 mb-1">
-                      {new Date(h.timestamp * 1000).toLocaleTimeString()} • {h.actor}
+        {/* ═══ DETAIL PANEL ═══ */}
+        {selectedTicket && (() => {
+          const cfg = STATE_CONFIG[selectedTicket.state] || STATE_CONFIG.DETECTED;
+          return (
+            <div style={{
+              position: 'absolute', top: 16, right: 16, bottom: 16, width: 370,
+              background: '#ffffff',
+              border: '1px solid #e2e8f0',
+              borderRadius: 16,
+              boxShadow: '0 8px 40px rgba(0,0,0,0.12)',
+              display: 'flex', flexDirection: 'column', overflow: 'hidden', zIndex: 1000,
+              animation: 'slideIn 0.2s ease',
+            }}>
+              {/* Panel header */}
+              <div style={{ padding: '16px 18px', borderBottom: '1px solid #e2e8f0', background: cfg.bg }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                      <span style={{
+                        fontSize: 9, padding: '3px 10px', borderRadius: 20,
+                        background: '#ffffff', color: cfg.color, border: `1px solid ${cfg.border}`,
+                        fontWeight: 700, letterSpacing: 0.8, boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
+                      }}>
+                        {cfg.label.toUpperCase()}
+                      </span>
+                      <span style={{ fontSize: 9, color: '#64748b', display: 'flex', alignItems: 'center', gap: 3 }}>
+                        {selectedTicket.confidence === 1 ? (
+                          <><ShieldCheck size={10} color="#059669" /><span style={{ color: '#059669' }}>High Confidence</span></>
+                        ) : (
+                          <><ShieldCheck size={10} color="#d97706" /><span style={{ color: '#d97706' }}>Medium (Inferred)</span></>
+                        )}
+                      </span>
                     </div>
-                    <div className="text-sm font-medium">{h.state}</div>
-                    <div className="text-xs text-slate-400 mt-0.5">{h.message}</div>
+                    <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a', lineHeight: 1.3 }}>
+                      {selectedTicket.type} Fault
+                    </h2>
+                    <div style={{ fontSize: 12, color: '#64748b', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                      <MapPin size={11} />{selectedTicket.target}
+                    </div>
                   </div>
-                ))}
+                  <button
+                    onClick={() => setSelectedTicket(null)}
+                    style={{ padding: 6, borderRadius: 8, border: '1px solid #e2e8f0', background: '#ffffff', cursor: 'pointer', color: '#94a3b8', display: 'flex', marginLeft: 8, boxShadow: '0 1px 2px rgba(0,0,0,0.05)' }}
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+
+                {/* Metrics */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginTop: 14 }}>
+                  {[
+                    { label: 'Affected HHs', value: (selectedTicket.affected_poles * 4).toLocaleString() },
+                    { label: 'Poles Down', value: selectedTicket.affected_poles },
+                    { label: 'Confidence', value: `${(selectedTicket.confidence * 100).toFixed(0)}%` },
+                  ].map(m => (
+                    <div key={m.label} style={{ padding: '8px 10px', background: '#ffffff', borderRadius: 8, border: '1px solid #e2e8f0', textAlign: 'center', boxShadow: '0 1px 2px rgba(0,0,0,0.04)' }}>
+                      <div style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>{m.value}</div>
+                      <div style={{ fontSize: 9, color: '#94a3b8', marginTop: 2 }}>{m.label}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Body */}
+              <div style={{ flex: 1, overflowY: 'auto', padding: '16px 18px', background: '#f8fafc' }}>
+                {/* Summary */}
+                <div style={{ padding: '12px 14px', background: '#ffffff', borderRadius: 10, border: '1px solid #e2e8f0', fontSize: 12, color: '#475569', lineHeight: 1.7, marginBottom: 20, boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+                  {selectedTicket.summary}
+                </div>
+
+                {/* Location */}
+                <div style={{ marginBottom: 20 }}>
+                  <div style={{ fontSize: 9, fontWeight: 700, color: '#94a3b8', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 10 }}>Fault Location</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {[
+                      { label: 'Live Side (Parent)', value: selectedTicket.parent, ok: true },
+                      { label: 'Dark Side (Child)', value: selectedTicket.child || selectedTicket.target, ok: false },
+                    ].map(l => (
+                      <div key={l.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', background: '#ffffff', borderRadius: 8, border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(0,0,0,0.04)' }}>
+                        <span style={{ fontSize: 11, color: '#64748b' }}>{l.label}</span>
+                        <span style={{ fontSize: 11, fontWeight: 700, color: l.ok ? '#059669' : '#dc2626', fontFamily: 'monospace' }}>{l.value}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Timeline */}
+                <div>
+                  <div style={{ fontSize: 9, fontWeight: 700, color: '#94a3b8', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 12 }}>Ticket Timeline</div>
+                  <div style={{ position: 'relative', paddingLeft: 20 }}>
+                    <div style={{ position: 'absolute', left: 5, top: 0, bottom: 0, width: 1.5, background: '#e2e8f0' }} />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      {selectedTicket.history?.map((h: any, i: number) => {
+                        const hcfg = STATE_CONFIG[h.state];
+                        return (
+                          <div key={i} style={{ position: 'relative' }}>
+                            <div style={{
+                              position: 'absolute', left: -19, top: 3, width: 10, height: 10, borderRadius: '50%',
+                              background: hcfg?.color || '#94a3b8',
+                              border: '2px solid #ffffff',
+                              boxShadow: `0 0 0 2px ${hcfg?.border || '#e2e8f0'}`,
+                            }} />
+                            <div style={{ fontSize: 9, color: '#94a3b8', marginBottom: 2 }}>
+                              {new Date(h.timestamp * 1000).toLocaleTimeString()} • {h.actor}
+                            </div>
+                            <div style={{ fontSize: 12, fontWeight: 700, color: hcfg?.color || '#475569' }}>{h.state}</div>
+                            <div style={{ fontSize: 11, color: '#64748b', marginTop: 1, lineHeight: 1.5 }}>{h.message}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Action bar */}
+              <div style={{ padding: '14px 18px', borderTop: '1px solid #e2e8f0', background: '#ffffff', display: 'flex', gap: 8 }}>
+                {selectedTicket.state === 'DETECTED' && (
+                  <button
+                    onClick={() => handleAction(selectedTicket.id, 'acknowledge')}
+                    style={{ flex: 1, padding: '10px 0', background: 'linear-gradient(135deg, #1d4ed8, #2563eb)', border: 'none', borderRadius: 10, color: 'white', fontSize: 12, fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 8px rgba(37,99,235,0.35)', transition: 'opacity 0.15s' }}
+                    onMouseEnter={e => (e.currentTarget.style.opacity = '0.88')}
+                    onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
+                  >
+                    Acknowledge
+                  </button>
+                )}
+                {['DETECTED', 'ACKNOWLEDGED'].includes(selectedTicket.state) && (
+                  <button
+                    onClick={() => handleAction(selectedTicket.id, 'assign')}
+                    style={{ flex: 1, padding: '10px 0', background: 'linear-gradient(135deg, #6d28d9, #7c3aed)', border: 'none', borderRadius: 10, color: 'white', fontSize: 12, fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 8px rgba(124,58,237,0.35)', transition: 'opacity 0.15s' }}
+                    onMouseEnter={e => (e.currentTarget.style.opacity = '0.88')}
+                    onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
+                  >
+                    Dispatch Crew
+                  </button>
+                )}
+                {selectedTicket.state === 'CREW_ASSIGNED' && (
+                  <button
+                    onClick={() => handleAction(selectedTicket.id, 'resolve')}
+                    style={{ flex: 1, padding: '10px 0', background: 'linear-gradient(135deg, #047857, #059669)', border: 'none', borderRadius: 10, color: 'white', fontSize: 12, fontWeight: 700, cursor: 'pointer', boxShadow: '0 2px 8px rgba(5,150,105,0.35)', transition: 'opacity 0.15s' }}
+                    onMouseEnter={e => (e.currentTarget.style.opacity = '0.88')}
+                    onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
+                  >
+                    Mark Resolved
+                  </button>
+                )}
+                {['RESOLVED', 'VERIFIED', 'CLOSED'].includes(selectedTicket.state) && (
+                  <div style={{ flex: 1, padding: '10px 0', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, color: '#059669', fontSize: 12, fontWeight: 700, textAlign: 'center' }}>
+                    ✓ Ticket Resolved
+                  </div>
+                )}
               </div>
             </div>
-
-            {/* Action Bar */}
-            <div className="p-4 border-t border-slate-700 bg-slate-800 flex gap-2">
-              {selectedTicket.state === 'DETECTED' && (
-                <button onClick={() => handleAction(selectedTicket.id, 'acknowledge')} className="flex-1 py-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium rounded-lg transition-colors">
-                  Acknowledge
-                </button>
-              )}
-              {['DETECTED', 'ACKNOWLEDGED'].includes(selectedTicket.state) && (
-                <button onClick={() => handleAction(selectedTicket.id, 'assign')} className="flex-1 py-2 bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium rounded-lg transition-colors">
-                  Dispatch Crew
-                </button>
-              )}
-              {['CREW_ASSIGNED'].includes(selectedTicket.state) && (
-                <button onClick={() => handleAction(selectedTicket.id, 'resolve')} className="flex-1 py-2 bg-green-600 hover:bg-green-500 text-white text-sm font-medium rounded-lg transition-colors">
-                  Mark Resolved
-                </button>
-              )}
-              {['RESOLVED', 'VERIFIED', 'CLOSED'].includes(selectedTicket.state) && (
-                <div className="flex-1 py-2 text-center text-slate-500 text-sm font-medium bg-slate-900 rounded-lg">
-                  No actions available
-                </div>
-              )}
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
+
+      <style jsx global>{`
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f1f5f9; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+        @keyframes slideIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+      `}</style>
     </div>
   );
 }
