@@ -1,3 +1,7 @@
+
+<img width="1919" height="1079" alt="Screenshot 2026-08-04 150324" src="https://github.com/user-attachments/assets/46369c34-8b80-4ed1-b9d3-2dec0cb55835" />
+
+
 # Propel Power Grid Engine
 
 Propel is a high-throughput, real-time power grid observability and fault localization engine. It ingests thousands of telemetry events per second from smart poles, deterministically locates broken wires and blown transformers, and coordinates repair crews via a modern Next.js operator console.
